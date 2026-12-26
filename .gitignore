@@ -1,0 +1,26 @@
+# Python-generated files
+__pycache__/
+*.py[cod]
+build/
+dist/
+wheels/
+*.egg-info
+*.wav
+
+# Virtual environments
+.venv/
+
+# Tool and test caches
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+.cache/
+.cpython-*/
+.coverage
+.coverage.*
+htmlcov/
+.ipynb_checkpoints/
+
+# OS caches
+.DS_Store
+Thumbs.db
