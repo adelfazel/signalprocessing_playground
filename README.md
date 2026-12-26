@@ -30,12 +30,16 @@ Record a short clip and then explore it:
 
 ```bash
 uv run scripts/record.py
-uv run scripts/plotfft.py
+uv run streamlit run scripts/plotfft.py
 ```
 
-The plotting scripts either accept a WAV filename from `recordings/` or prompt
-you to choose one from a numbered list (choose `all` to plot every recording in
-one figure).
+The FFT viewer is a Streamlit app: choose a recording (or all recordings) in
+the sidebar, then click two points on the spectrum to read their frequencies
+and magnitudes.
+
+The time-domain and spectrogram scripts either accept a WAV filename from
+`recordings/` or prompt you to choose one from a numbered list (choose `all` to
+plot every recording in one figure).
 
 Example with a specific file (replace with a filename from `recordings/`):
 
@@ -52,21 +56,25 @@ Recordings are saved to `recordings/` as timestamped `.wav` files. The
 | --- | --- |
 | `scripts/record.py` | Prompts for a duration in seconds, records mono audio from the microphone at 44.1 kHz, and saves it as a timestamped WAV file in `recordings/`. |
 | `scripts/plottimedomain.py` | Plots the time-domain waveform of one or all recordings and finds the largest-amplitude peaks inside a selected time range. |
-| `scripts/plotfft.py` | Plots the single-sided FFT amplitude spectrum of one or all recordings as an interactive Plotly figure, prints the strongest spectral peaks, and finds peaks inside a selected frequency range. |
+| `scripts/plotfft.py` | Streamlit/Plotly app that plots the single-sided FFT amplitude spectrum of one or all recordings and reports the frequency and magnitude of two clicked points. |
 | `scripts/plotspectrogram.py` | Plots a spectrogram (magnitude in dB over time and frequency) of one or all recordings and finds 2-D spectrogram peaks inside a selected time range. |
 | `scripts/interactive.py` | Shared matplotlib helper that implements two-click x-axis range selection and peak-marker support. |
 
 ## Interactive plots
 
+The FFT viewer runs in Streamlit. Click two points on the spectrum and the app
+shows a table with each point's frequency and magnitude, plus the frequency
+separation; the same values are printed to the terminal. Use **Clear selection**
+in the sidebar to reset the clicks.
+
 The time-domain and spectrogram plotting scripts use matplotlib's interactive
-window, while the FFT plotting script opens a Plotly figure in the browser.
-Zoom and pan still work, and both plot types add two-click range selection:
+window and two-click range selection:
 
 1. **Click once** on the plot to place a start marker on the x-axis. The point
    is highlighted with a marker, a vertical dashed line, and a value label.
 2. **Click a second time** to finish selecting the range. The interval is
    shaded across all stacked subplots, and peaks within that range are marked
-   on the plot (matplotlib plots also print them to the terminal).
+   on the plot and printed to the terminal.
 3. Click again to clear the previous selection and start a new one.
 
 For stacked "all recordings" plots, the selected range is applied to every

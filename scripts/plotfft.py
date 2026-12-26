@@ -1,208 +1,29 @@
-"""Plot the FFT (frequency spectrum) of WAV files in the ``recordings`` folder.
+"""Interactive FFT spectrum viewer built with Streamlit and Plotly.
 
-Usage:
-    python scripts/plotfft.py [filename.wav]   # plot a single recording
-    python scripts/plotfft.py                  # prompt; choose ``all`` to plot all
+Run with:
+    streamlit run scripts/plotfft.py
 
-With no filename the script lists the ``.wav`` files in ``recordings`` and
-asks which one to plot (choose ``all`` to plot every recording in one figure).
-
-Interaction:
-    The figure opens in the browser using Plotly (zoom and pan work as usual).
-    Click once on a plot to highlight a start point on the x-axis, then click
-    a second point to select a frequency range. Peaks inside the selected
-    range are marked and labelled on the plot.
+Choose a recording in the sidebar, click two points on the spectrum, and the
+selected frequencies and magnitudes are displayed in the app and printed to
+the terminal.
 """
 
 from __future__ import annotations
 
-import argparse
-import sys
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import plotly.graph_objects as go
+import streamlit as st
 from plotly.subplots import make_subplots
 from scipy.io import wavfile
-from scipy.signal import find_peaks
 
 # ``recordings`` lives at the project root, one level above ``scripts``.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 RECORDINGS_DIR = PROJECT_ROOT / "recordings"
 
 _PLOT_CONFIG = {"displaylogo": False, "scrollZoom": True}
-
-_SELECTION_SCRIPT = r"""
-const gd = document.getElementById('{plot_id}');
-const titleAnnotations = (gd.layout.annotations || []).slice();
-const spectrumTraces = [];
-const peakTraces = [];
-for (let i = 0; i < gd.data.length; i++) {
-    const trace = gd.data[i];
-    if (trace.meta === 'spectrum') {
-        spectrumTraces.push(i);
-    } else if (trace.meta === 'peaks') {
-        peakTraces.push(i);
-    }
-}
-const topPeaks = 5;
-let start = null;
-
-function lineShape(x) {
-    return {
-        type: 'line',
-        x0: x,
-        x1: x,
-        xref: 'x',
-        y0: 0,
-        y1: 1,
-        yref: 'paper',
-        line: {color: '#d62728', width: 1, dash: 'dash'}
-    };
-}
-
-function rangeShapes(x0, x1) {
-    return [
-        {
-            type: 'rect',
-            x0: x0,
-            x1: x1,
-            xref: 'x',
-            y0: 0,
-            y1: 1,
-            yref: 'paper',
-            fillcolor: 'rgba(214, 39, 40, 0.15)',
-            line: {width: 0},
-            layer: 'below'
-        },
-        lineShape(x0),
-        lineShape(x1)
-    ];
-}
-
-function labelAnnotation(x) {
-    return {
-        x: x,
-        y: 0,
-        xref: 'x',
-        yref: 'paper',
-        yanchor: 'top',
-        yshift: -18,
-        text: x.toFixed(1) + ' Hz',
-        showarrow: false,
-        font: {size: 11, color: '#d62728'}
-    };
-}
-
-function applyOverlay(shapes, labels) {
-    Plotly.relayout(gd, {
-        shapes: shapes,
-        annotations: titleAnnotations.concat(labels)
-    });
-}
-
-function dataArray(value) {
-    if (!value) {
-        return null;
-    }
-    if (value._inputArray) {
-        return value._inputArray;
-    }
-    if (Array.isArray(value) || typeof value.length === 'number') {
-        return value;
-    }
-    return Array.from(value);
-}
-
-function findPeaks(trace, fmin, fmax) {
-    const x = dataArray(trace.x);
-    const y = dataArray(trace.y);
-    if (!x || !y) {
-        return [];
-    }
-    let lo = -1;
-    let hi = -1;
-    for (let i = 0; i < x.length; i++) {
-        if (x[i] >= fmin && x[i] <= fmax) {
-            if (lo < 0) {
-                lo = i;
-            }
-            hi = i;
-        } else if (x[i] > fmax) {
-            break;
-        }
-    }
-    if (lo < 0) {
-        return [];
-    }
-    const indices = [];
-    for (let i = lo + 1; i < hi; i++) {
-        if (y[i] > y[i - 1] && y[i] > y[i + 1]) {
-            indices.push(i);
-        }
-    }
-    if (indices.length === 0) {
-        let best = lo;
-        for (let i = lo + 1; i <= hi; i++) {
-            if (y[i] > y[best]) {
-                best = i;
-            }
-        }
-        indices.push(best);
-    }
-    indices.sort((a, b) => y[b] - y[a]);
-    return indices.slice(0, topPeaks).map((i) => [x[i], y[i]]);
-}
-
-function setPeakMarkers(allPeaks) {
-    const xs = [];
-    const ys = [];
-    const texts = [];
-    for (let i = 0; i < peakTraces.length; i++) {
-        const peaks = allPeaks[i] || [];
-        xs.push(peaks.map((p) => p[0]));
-        ys.push(peaks.map((p) => p[1]));
-        texts.push(peaks.map((p) => p[0].toFixed(1) + ' Hz'));
-    }
-    Plotly.restyle(gd, {x: xs, y: ys, text: texts}, peakTraces);
-}
-
-gd.on('plotly_click', (eventData) => {
-    if (!eventData.points || eventData.points.length === 0) {
-        return;
-    }
-    const x = Number(eventData.points[0].x);
-    if (!Number.isFinite(x)) {
-        return;
-    }
-    if (start === null) {
-        start = x;
-        setPeakMarkers(peakTraces.map(() => []));
-        applyOverlay([lineShape(x)], [labelAnnotation(x)]);
-        return;
-    }
-    const x0 = Math.min(start, x);
-    const x1 = Math.max(start, x);
-    start = null;
-    const allPeaks = spectrumTraces.map((index) => {
-        return findPeaks(gd.data[index], x0, x1);
-    });
-    applyOverlay(rangeShapes(x0, x1), [
-        labelAnnotation(x0),
-        labelAnnotation(x1)
-    ]);
-    setPeakMarkers(allPeaks);
-});
-"""
-
-
-def parse_args() -> argparse.Namespace:
-    """Parse the optional recording filename."""
-    parser = argparse.ArgumentParser(
-        description="Plot FFT spectra with interactive range peak finding."
-    )
-    parser.add_argument("filename", nargs="?", help="recording filename to plot")
-    return parser.parse_args()
 
 
 def list_recordings() -> list[str]:
@@ -212,32 +33,6 @@ def list_recordings() -> list[str]:
     return sorted(
         f.name for f in RECORDINGS_DIR.iterdir() if f.suffix.lower() == ".wav"
     )
-
-
-def pick_recordings(filename: str | None) -> list[str]:
-    """Return the chosen recording filename(s) from the argument or a prompt."""
-    if filename is not None:
-        if not (RECORDINGS_DIR / filename).is_file():
-            sys.exit(f"Error: {RECORDINGS_DIR / filename} does not exist.")
-        return [filename]
-
-    recordings = list_recordings()
-    if not recordings:
-        sys.exit(f"No .wav files found in {RECORDINGS_DIR}.")
-
-    print("Available recordings:")
-    for i, name in enumerate(recordings, start=1):
-        print(f"  {i}. {name}")
-    print("  all. every recording")
-
-    choice = input("Enter a number, a filename, or 'all': ").strip()
-    if choice.lower() == "all":
-        return recordings
-    if choice.isdigit() and 1 <= int(choice) <= len(recordings):
-        return [recordings[int(choice) - 1]]
-    if (RECORDINGS_DIR / choice).is_file():
-        return [choice]
-    sys.exit(f"Error: invalid selection '{choice}'.")
 
 
 def load_wave(path: Path) -> tuple[int, np.ndarray]:
@@ -256,102 +51,84 @@ def spectrum(sample_rate: int, signal: np.ndarray) -> tuple[np.ndarray, np.ndarr
     return freqs, magnitude
 
 
-def find_spectral_peaks(
-    freqs: np.ndarray,
-    magnitude: np.ndarray,
-    fmin: float,
-    fmax: float,
-    top: int = 5,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Find the strongest spectral peaks between ``fmin`` and ``fmax`` Hz."""
-    mask = (freqs >= fmin) & (freqs <= fmax)
-    indices = np.flatnonzero(mask)
-    if indices.size == 0:
-        return np.array([]), np.array([])
+@st.cache_data
+def _load_spectrum(name: str) -> tuple[int, np.ndarray, np.ndarray]:
+    """Load a recording and compute its spectrum, cached across reruns."""
+    sample_rate, signal = load_wave(RECORDINGS_DIR / name)
+    freqs, magnitude = spectrum(sample_rate, signal)
+    return sample_rate, freqs, magnitude
 
-    band_freqs = freqs[indices]
-    band_mag = magnitude[indices]
-    peak_idx, _ = find_peaks(band_mag)
-    if peak_idx.size == 0:
-        peak_idx = np.array([int(np.argmax(band_mag))])
-    order = np.argsort(band_mag[peak_idx])[::-1][:top]
-    peak_idx = peak_idx[order]
-    return band_freqs[peak_idx], band_mag[peak_idx]
+
+def _spectrum_trace(
+    name: str, freqs: np.ndarray, magnitude: np.ndarray
+) -> go.Scattergl:
+    """Build the Plotly trace for one spectrum."""
+    return go.Scattergl(
+        x=freqs,
+        y=magnitude,
+        mode="lines+markers",
+        name=name,
+        line={"width": 1},
+        # Markers are needed for point selection; keep them invisible.
+        marker={"size": 0},
+        showlegend=False,
+        hovertemplate=(f"<b>{name}</b><br>%{{x:.2f}} Hz<br>%{{y:.6f}}<extra></extra>"),
+    )
 
 
 def _build_spectrum_figure(
     datasets: list[tuple[str, int, np.ndarray, np.ndarray]],
-    *,
-    title: str | None = None,
 ) -> go.Figure:
     """Build a Plotly figure with one spectrum subplot per dataset."""
+    if len(datasets) == 1:
+        name, sample_rate, freqs, magnitude = datasets[0]
+        fig = go.Figure(_spectrum_trace(name, freqs, magnitude))
+        fig.update_layout(
+            height=480,
+            margin={"l": 70, "r": 25, "t": 70, "b": 70},
+            template="plotly_white",
+            hovermode="closest",
+            dragmode="zoom",
+            title={
+                "text": f"Frequency Spectrum (FFT) — {name}",
+                "x": 0.5,
+                "xanchor": "center",
+            },
+        )
+        fig.update_xaxes(
+            title_text="Frequency [Hz]",
+            range=[0, sample_rate / 2],
+            showgrid=True,
+            gridcolor="rgba(0,0,0,0.12)",
+            zeroline=False,
+        )
+        fig.update_yaxes(
+            title_text="Magnitude",
+            showgrid=True,
+            gridcolor="rgba(0,0,0,0.12)",
+            zeroline=False,
+        )
+        return fig
+
     n_rows = len(datasets)
-    shared_xaxes = n_rows > 1
-    subplot_titles = [name for name, *_ in datasets] if shared_xaxes else None
     fig = make_subplots(
         rows=n_rows,
         cols=1,
-        shared_xaxes=shared_xaxes,
-        subplot_titles=subplot_titles,
-        vertical_spacing=0.12 if n_rows > 1 else None,
+        shared_xaxes=True,
+        subplot_titles=[name for name, *_ in datasets],
+        vertical_spacing=0.12,
     )
+    for row, (name, _sample_rate, freqs, magnitude) in enumerate(datasets, start=1):
+        fig.add_trace(_spectrum_trace(name, freqs, magnitude), row=row, col=1)
 
     max_freq = max(sample_rate / 2 for _, sample_rate, *_ in datasets)
-    for row, (name, _sample_rate, freqs, magnitude) in enumerate(datasets, start=1):
-        fig.add_trace(
-            go.Scatter(
-                x=freqs,
-                y=magnitude,
-                mode="lines",
-                name=name,
-                line={"width": 1},
-                showlegend=False,
-                meta="spectrum",
-                hovertemplate=(
-                    f"<b>{name}</b><br>%{{x:.1f}} Hz<br>%{{y:.6f}}<extra></extra>"
-                ),
-            ),
-            row=row,
-            col=1,
-        )
-        fig.add_trace(
-            go.Scatter(
-                x=[],
-                y=[],
-                text=[],
-                mode="markers+text",
-                textposition="top center",
-                textfont={"size": 9, "color": "#1f77b4"},
-                marker={
-                    "color": "#17becf",
-                    "size": 8,
-                    "line": {"color": "black", "width": 1},
-                },
-                showlegend=False,
-                hoverinfo="skip",
-                meta="peaks",
-            ),
-            row=row,
-            col=1,
-        )
-
-    height = 450 if n_rows == 1 else max(450, 260 * n_rows + 120)
     fig.update_layout(
-        height=height,
+        height=max(450, 260 * n_rows + 120),
         margin={"l": 70, "r": 25, "t": 70, "b": 75},
         template="plotly_white",
         hovermode="closest",
         dragmode="zoom",
     )
-    if title is not None:
-        fig.update_layout(
-            title={
-                "text": f"Frequency Spectrum (FFT) — {title}",
-                "x": 0.5,
-                "xanchor": "center",
-            }
-        )
-
     fig.update_xaxes(
         range=[0, max_freq],
         showgrid=True,
@@ -368,72 +145,143 @@ def _build_spectrum_figure(
     return fig
 
 
-def _show_figure(fig: go.Figure) -> None:
-    """Display a Plotly figure in the browser with range selection enabled."""
-    fig.show(config=_PLOT_CONFIG, post_script=_SELECTION_SCRIPT)
+def _point_record(point: dict[str, Any]) -> dict[str, Any]:
+    """Keep only the fields needed to describe a selected point."""
+    return {
+        "x": float(point["x"]),
+        "y": float(point["y"]),
+        "curve_number": point.get("curve_number"),
+    }
 
 
-def plot_fft(sample_rate: int, signal: np.ndarray, title: str) -> None:
-    """Plot a single spectrum with interactive peak finding."""
-    freqs, magnitude = spectrum(sample_rate, signal)
-    fig = _build_spectrum_figure([(title, sample_rate, freqs, magnitude)], title=title)
-    _show_figure(fig)
+def _same_point(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Return whether two point records refer to the same data point."""
+    return (
+        a["x"] == b["x"]
+        and a["y"] == b["y"]
+        and a.get("curve_number") == b.get("curve_number")
+    )
 
 
-def plot_all(recordings: list[str]) -> None:
-    """Plot every recording's spectrum as a stack of subplots."""
-    datasets: list[tuple[str, int, np.ndarray, np.ndarray]] = []
-    for name in recordings:
-        sample_rate, signal = load_wave(RECORDINGS_DIR / name)
-        freqs, magnitude = spectrum(sample_rate, signal)
-        datasets.append((name, sample_rate, freqs, magnitude))
-    _show_figure(_build_spectrum_figure(datasets))
+def _update_clicks(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Accumulate two separate clicks into a two-point selection."""
+    clicks: list[dict[str, Any]] = st.session_state.get("clicks", [])
+    event_points = [_point_record(point) for point in points]
 
-
-def print_peaks(
-    freqs: np.ndarray,
-    magnitude: np.ndarray,
-    name: str,
-    fmin: float | None = None,
-    fmax: float | None = None,
-    top: int = 5,
-) -> None:
-    """Print the strongest spectral peaks, ignoring the DC (0 Hz) component."""
-    if fmin is not None and fmax is not None:
-        print(f"{name} — peaks in {fmin:.1f}-{fmax:.1f} Hz:")
+    if len(event_points) >= 2:
+        clicks = event_points[:2]
+    elif len(event_points) == 1:
+        current = event_points[0]
+        if not clicks:
+            clicks = [current]
+        elif len(clicks) == 1:
+            if not _same_point(current, clicks[0]):
+                clicks = [clicks[0], current]
+        elif not _same_point(current, clicks[1]):
+            clicks = [current]
     else:
-        print(f"{name}:")
-    if freqs.size == 0:
-        print("  (no bins in selected range)")
+        clicks = []
+
+    st.session_state["clicks"] = clicks
+    return clicks
+
+
+def _show_selection(
+    points: list[dict[str, Any]],
+    datasets: list[tuple[str, int, np.ndarray, np.ndarray]],
+) -> None:
+    """Display the selected points in Streamlit and print them to the terminal."""
+    if not points:
+        st.info("Click two points on the spectrum to read their values.")
+        st.session_state["last_selection"] = None
         return
-    offset = 1 if freqs[0] == 0 else 0
-    count = min(top, magnitude[offset:].size)
-    if count == 0:
-        return
-    peaks = np.argsort(magnitude[offset:])[::-1][:count] + offset
-    for i in peaks:
-        print(f"  {freqs[i]:8.2f} Hz   (magnitude {magnitude[i]:.6f})")
+
+    ordered = sorted(points, key=lambda point: float(point["x"]))
+    raw: list[tuple[float, float, str]] = []
+    rows: list[dict[str, str | int]] = []
+    for index, point in enumerate(ordered, start=1):
+        freq = float(point["x"])
+        mag = float(point["y"])
+        curve_number = point.get("curve_number")
+        recording = ""
+        if isinstance(curve_number, int) and 0 <= curve_number < len(datasets):
+            recording = datasets[curve_number][0]
+        raw.append((freq, mag, recording))
+        rows.append(
+            {
+                "Point": index,
+                "Recording": recording,
+                "Frequency [Hz]": f"{freq:.2f}",
+                "Magnitude": f"{mag:.6f}",
+            }
+        )
+
+    st.subheader("Selected points")
+    st.table(rows)
+
+    if len(raw) == 1:
+        st.info("First point selected. Click one more point to see both values.")
+    elif len(raw) >= 2:
+        separation = raw[-1][0] - raw[0][0]
+        st.metric("Frequency separation", f"{separation:.2f} Hz")
+
+    signature = tuple(raw)
+    if st.session_state.get("last_selection") != signature:
+        st.session_state["last_selection"] = signature
+        print("Selected points:")
+        for index, (freq, mag, recording) in enumerate(raw, start=1):
+            suffix = f" ({recording})" if recording else ""
+            print(f"  Point {index}{suffix}: {freq:.2f} Hz   magnitude {mag:.6f}")
+        if len(raw) >= 2:
+            print(f"  Frequency separation: {raw[-1][0] - raw[0][0]:.2f} Hz")
 
 
 def main() -> None:
-    args = parse_args()
-    names = pick_recordings(args.filename)
-    if not names:
-        sys.exit(f"No .wav files found in {RECORDINGS_DIR}.")
+    st.set_page_config(page_title="Fourier Made Easy — FFT", layout="wide")
+    st.title("FFT Spectrum")
 
-    if len(names) > 1:
-        print("Click two points on a plot to select a frequency range.")
-        plot_all(names)
-    else:
-        name = names[0]
-        sample_rate, signal = load_wave(RECORDINGS_DIR / name)
-        print(f"File:        {RECORDINGS_DIR / name}")
-        print(f"Duration:    {signal.shape[0] / sample_rate:.2f} s")
-        print(f"Sample rate: {sample_rate} Hz")
-        print("Click two points on the plot to select a frequency range.")
-        plot_fft(sample_rate, signal, name)
-        freqs, magnitude = spectrum(sample_rate, signal)
-        print_peaks(freqs, magnitude, name)
+    recordings = list_recordings()
+    if not recordings:
+        st.error(f"No .wav files found in {RECORDINGS_DIR}.")
+        return
+
+    if "chart_version" not in st.session_state:
+        st.session_state.chart_version = 0
+
+    with st.sidebar:
+        st.header("Recording")
+        choice = st.selectbox("Choose a WAV file", [*recordings, "All recordings"])
+        if st.button("Clear selection"):
+            st.session_state.chart_version += 1
+            st.session_state["clicks"] = []
+            st.session_state["last_selection"] = None
+            st.rerun()
+
+    if st.session_state.get("last_choice") != choice:
+        st.session_state.last_choice = choice
+        st.session_state.chart_version += 1
+        st.session_state["clicks"] = []
+        st.session_state["last_selection"] = None
+
+    names = recordings if choice == "All recordings" else [choice]
+    datasets: list[tuple[str, int, np.ndarray, np.ndarray]] = []
+    for name in names:
+        sample_rate, freqs, magnitude = _load_spectrum(name)
+        datasets.append((name, sample_rate, freqs, magnitude))
+
+    fig = _build_spectrum_figure(datasets)
+    st.caption("Click two points on the spectrum to inspect their frequencies.")
+    chart_key = f"fft_chart_{st.session_state.chart_version}"
+    event = st.plotly_chart(
+        fig,
+        key=chart_key,
+        on_select="rerun",
+        selection_mode="points",
+        config=_PLOT_CONFIG,
+        width="stretch",
+    )
+    clicks = _update_clicks(list(event.selection.points))
+    _show_selection(clicks, datasets)
 
 
 if __name__ == "__main__":

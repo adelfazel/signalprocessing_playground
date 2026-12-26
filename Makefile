@@ -10,7 +10,7 @@ record:
 	uv run scripts/record.py
 
 show_ft:
-	uv run scripts/plotfft.py
+	uv run streamlit run scripts/plotfft.py
 
 show_time_domain:
 	uv run scripts/plottimedomain.py
