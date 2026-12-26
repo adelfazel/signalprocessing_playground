@@ -34,8 +34,9 @@ uv run streamlit run scripts/plotfft.py
 ```
 
 The FFT viewer is a Streamlit app: choose a recording (or all recordings) in
-the sidebar, then click two points on the spectrum to read their frequencies
-and magnitudes.
+the sidebar, optionally combine every n adjacent FFT bins into averaged plotted
+bars, then click two bars on the spectrum to read their frequencies and
+magnitudes.
 
 The time-domain and spectrogram scripts either accept a WAV filename from
 `recordings/` or prompt you to choose one from a numbered list (choose `all` to
@@ -62,10 +63,15 @@ Recordings are saved to `recordings/` as timestamped `.wav` files. The
 
 ## Interactive plots
 
-The FFT viewer runs in Streamlit. Click two points on the spectrum and the app
-shows a table with each point's frequency and magnitude, plus the frequency
-separation; the same values are printed to the terminal. Use **Clear selection**
-in the sidebar to reset the clicks.
+The FFT viewer runs in Streamlit. Enable **Superimpose two files** in the
+sidebar to overlay two recordings in one plot, and optionally enable
+**Normalize frequencies** to scale each file's frequency axis to its own Nyquist
+frequency (0–1) for comparison. Set **Combine frequency bins (n)** to average
+every n adjacent FFT bins into bars before plotting (1 shows the raw bins).
+Click two bars on the spectrum and the app shows a table with each bin's
+frequency and magnitude, plus the frequency separation; the same values are
+printed to the terminal. Use **Clear selection** in the sidebar to reset the
+clicks.
 
 The time-domain and spectrogram plotting scripts use matplotlib's interactive
 window and two-click range selection:

@@ -3,7 +3,7 @@
 Run with:
     streamlit run scripts/plotfft.py
 
-Choose a recording in the sidebar, click two points on the spectrum, and the
+Choose a recording in the sidebar, click two bars on the spectrum, and the
 selected frequencies and magnitudes are displayed in the app and printed to
 the terminal.
 """
@@ -51,6 +51,19 @@ def spectrum(sample_rate: int, signal: np.ndarray) -> tuple[np.ndarray, np.ndarr
     return freqs, magnitude
 
 
+def combine_frequency_bins(
+    freqs: np.ndarray, magnitude: np.ndarray, bins: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Average every ``bins`` adjacent FFT bins into one plotted point."""
+    if bins <= 1 or freqs.size == 0:
+        return freqs, magnitude
+    starts = np.arange(0, freqs.size, bins)
+    counts = np.diff(np.append(starts, freqs.size))
+    combined_freqs = np.add.reduceat(freqs, starts) / counts
+    combined_magnitude = np.add.reduceat(magnitude, starts) / counts
+    return combined_freqs, combined_magnitude
+
+
 @st.cache_data
 def _load_spectrum(name: str) -> tuple[int, np.ndarray, np.ndarray]:
     """Load a recording and compute its spectrum, cached across reruns."""
@@ -59,45 +72,92 @@ def _load_spectrum(name: str) -> tuple[int, np.ndarray, np.ndarray]:
     return sample_rate, freqs, magnitude
 
 
+def _bin_width(
+    freqs: np.ndarray, sample_rate: int, *, normalized: bool = False
+) -> float:
+    """Return the frequency width of a plotted bin."""
+    if freqs.size > 1:
+        return float(freqs[1] - freqs[0])
+    return 1.0 if normalized else float(sample_rate / 2)
+
+
 def _spectrum_trace(
-    name: str, freqs: np.ndarray, magnitude: np.ndarray
-) -> go.Scattergl:
-    """Build the Plotly trace for one spectrum."""
-    return go.Scattergl(
+    name: str,
+    sample_rate: int,
+    freqs: np.ndarray,
+    magnitude: np.ndarray,
+    *,
+    showlegend: bool = False,
+    opacity: float = 1.0,
+    normalized: bool = False,
+) -> go.Bar:
+    """Build the Plotly bin-plot trace for one spectrum."""
+    if normalized:
+        hovertemplate = (
+            f"<b>{name}</b><br>%{{x:.4f}} × Nyquist<br>%{{y:.6f}}<extra></extra>"
+        )
+    else:
+        hovertemplate = f"<b>{name}</b><br>%{{x:.2f}} Hz<br>%{{y:.6f}}<extra></extra>"
+    return go.Bar(
         x=freqs,
         y=magnitude,
-        mode="lines+markers",
+        width=_bin_width(freqs, sample_rate, normalized=normalized),
         name=name,
-        line={"width": 1},
-        # Markers are needed for point selection; keep them invisible.
-        marker={"size": 0},
-        showlegend=False,
-        hovertemplate=(f"<b>{name}</b><br>%{{x:.2f}} Hz<br>%{{y:.6f}}<extra></extra>"),
+        marker={"line": {"width": 0}, "opacity": opacity},
+        showlegend=showlegend,
+        hovertemplate=hovertemplate,
     )
 
 
 def _build_spectrum_figure(
     datasets: list[tuple[str, int, np.ndarray, np.ndarray]],
+    *,
+    overlay: bool = False,
+    normalize_frequencies: bool = False,
 ) -> go.Figure:
     """Build a Plotly figure with one spectrum subplot per dataset."""
-    if len(datasets) == 1:
-        name, sample_rate, freqs, magnitude = datasets[0]
-        fig = go.Figure(_spectrum_trace(name, freqs, magnitude))
+    x_title = (
+        "Normalized frequency (fraction of Nyquist)"
+        if normalize_frequencies
+        else "Frequency [Hz]"
+    )
+    if len(datasets) == 1 or overlay:
+        multiple = len(datasets) > 1
+        traces = [
+            _spectrum_trace(
+                name,
+                sample_rate,
+                freqs,
+                magnitude,
+                showlegend=multiple,
+                opacity=0.65 if multiple else 1.0,
+                normalized=normalize_frequencies,
+            )
+            for name, sample_rate, freqs, magnitude in datasets
+        ]
+        fig = go.Figure(traces)
+        max_freq = (
+            1.0
+            if normalize_frequencies
+            else max(sample_rate / 2 for _, sample_rate, *_ in datasets)
+        )
+        title_names = " vs ".join(name for name, *_ in datasets)
         fig.update_layout(
             height=480,
             margin={"l": 70, "r": 25, "t": 70, "b": 70},
             template="plotly_white",
             hovermode="closest",
             dragmode="zoom",
+            barmode="overlay",
             title={
-                "text": f"Frequency Spectrum (FFT) — {name}",
+                "text": f"Frequency Spectrum (FFT) — {title_names}",
                 "x": 0.5,
                 "xanchor": "center",
             },
         )
         fig.update_xaxes(
-            title_text="Frequency [Hz]",
-            range=[0, sample_rate / 2],
+            title_text=x_title,
+            range=[0, max_freq],
             showgrid=True,
             gridcolor="rgba(0,0,0,0.12)",
             zeroline=False,
@@ -118,10 +178,24 @@ def _build_spectrum_figure(
         subplot_titles=[name for name, *_ in datasets],
         vertical_spacing=0.12,
     )
-    for row, (name, _sample_rate, freqs, magnitude) in enumerate(datasets, start=1):
-        fig.add_trace(_spectrum_trace(name, freqs, magnitude), row=row, col=1)
+    for row, (name, sample_rate, freqs, magnitude) in enumerate(datasets, start=1):
+        fig.add_trace(
+            _spectrum_trace(
+                name,
+                sample_rate,
+                freqs,
+                magnitude,
+                normalized=normalize_frequencies,
+            ),
+            row=row,
+            col=1,
+        )
 
-    max_freq = max(sample_rate / 2 for _, sample_rate, *_ in datasets)
+    max_freq = (
+        1.0
+        if normalize_frequencies
+        else max(sample_rate / 2 for _, sample_rate, *_ in datasets)
+    )
     fig.update_layout(
         height=max(450, 260 * n_rows + 120),
         margin={"l": 70, "r": 25, "t": 70, "b": 75},
@@ -135,7 +209,7 @@ def _build_spectrum_figure(
         gridcolor="rgba(0,0,0,0.12)",
         zeroline=False,
     )
-    fig.update_xaxes(title_text="Frequency [Hz]", row=n_rows, col=1)
+    fig.update_xaxes(title_text=x_title, row=n_rows, col=1)
     fig.update_yaxes(
         title_text="Magnitude",
         showgrid=True,
@@ -189,12 +263,22 @@ def _update_clicks(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def _show_selection(
     points: list[dict[str, Any]],
     datasets: list[tuple[str, int, np.ndarray, np.ndarray]],
+    *,
+    normalized: bool = False,
 ) -> None:
     """Display the selected points in Streamlit and print them to the terminal."""
     if not points:
-        st.info("Click two points on the spectrum to read their values.")
+        st.info("Click two bars on the spectrum to read their values.")
         st.session_state["last_selection"] = None
         return
+
+    frequency_label = "Normalized frequency" if normalized else "Frequency [Hz]"
+    separation_label = (
+        "Normalized frequency separation" if normalized else "Frequency separation"
+    )
+
+    def format_frequency(value: float) -> str:
+        return f"{value:.4f} × Nyquist" if normalized else f"{value:.2f}"
 
     ordered = sorted(points, key=lambda point: float(point["x"]))
     raw: list[tuple[float, float, str]] = []
@@ -209,31 +293,33 @@ def _show_selection(
         raw.append((freq, mag, recording))
         rows.append(
             {
-                "Point": index,
+                "Bin": index,
                 "Recording": recording,
-                "Frequency [Hz]": f"{freq:.2f}",
+                frequency_label: format_frequency(freq),
                 "Magnitude": f"{mag:.6f}",
             }
         )
 
-    st.subheader("Selected points")
-    st.table(rows)
+    st.subheader("Selected bins")
+    st.table(rows, alt="Selected spectrum bins with frequency and magnitude")
 
     if len(raw) == 1:
-        st.info("First point selected. Click one more point to see both values.")
+        st.info("First bin selected. Click one more bar to see both values.")
     elif len(raw) >= 2:
         separation = raw[-1][0] - raw[0][0]
-        st.metric("Frequency separation", f"{separation:.2f} Hz")
+        st.metric(separation_label, format_frequency(separation))
 
     signature = tuple(raw)
     if st.session_state.get("last_selection") != signature:
         st.session_state["last_selection"] = signature
-        print("Selected points:")
+        print("Selected bins:")
         for index, (freq, mag, recording) in enumerate(raw, start=1):
             suffix = f" ({recording})" if recording else ""
-            print(f"  Point {index}{suffix}: {freq:.2f} Hz   magnitude {mag:.6f}")
+            print(
+                f"  Bin {index}{suffix}: {format_frequency(freq)}   magnitude {mag:.6f}"
+            )
         if len(raw) >= 2:
-            print(f"  Frequency separation: {raw[-1][0] - raw[0][0]:.2f} Hz")
+            print(f"  {separation_label}: {format_frequency(raw[-1][0] - raw[0][0])}")
 
 
 def main() -> None:
@@ -250,27 +336,108 @@ def main() -> None:
 
     with st.sidebar:
         st.header("Recording")
-        choice = st.selectbox("Choose a WAV file", [*recordings, "All recordings"])
-        if st.button("Clear selection"):
+        superimpose = st.checkbox(
+            "Superimpose two files",
+            key="superimpose",
+            disabled=len(recordings) < 2,
+        )
+        if superimpose:
+            first = st.selectbox(
+                "First WAV file",
+                recordings,
+                key="overlay_first",
+            )
+            second = st.selectbox(
+                "Second WAV file",
+                recordings,
+                index=1 if len(recordings) > 1 else 0,
+                key="overlay_second",
+            )
+            normalize = st.checkbox(
+                "Normalize frequencies",
+                key="normalize_frequencies",
+                help=(
+                    "Scale each file's frequency axis to its own Nyquist "
+                    "frequency (0–1) so peaks align when comparing files."
+                ),
+            )
+            names = [first, second]
+            overlay = True
+        else:
+            choice = st.selectbox(
+                "Choose a WAV file",
+                [*recordings, "All recordings"],
+                key="recording",
+            )
+            names = recordings if choice == "All recordings" else [choice]
+            overlay = False
+            normalize = False
+        bins = int(
+            st.number_input(
+                "Combine frequency bins (n)",
+                min_value=1,
+                value=64,
+                step=1,
+                key="combine_bins",
+                help=(
+                    "Average every n adjacent FFT bins into one plotted bar. "
+                    "Use 1 to show the raw FFT bins."
+                ),
+            )
+        )
+        if st.button("Clear selection", key="clear_selection"):
             st.session_state.chart_version += 1
             st.session_state["clicks"] = []
             st.session_state["last_selection"] = None
             st.rerun()
 
-    if st.session_state.get("last_choice") != choice:
-        st.session_state.last_choice = choice
+    selection_context = (tuple(names), overlay, normalize, bins)
+    if st.session_state.get("selection_context") != selection_context:
+        st.session_state.selection_context = selection_context
         st.session_state.chart_version += 1
         st.session_state["clicks"] = []
         st.session_state["last_selection"] = None
 
-    names = recordings if choice == "All recordings" else [choice]
     datasets: list[tuple[str, int, np.ndarray, np.ndarray]] = []
     for name in names:
         sample_rate, freqs, magnitude = _load_spectrum(name)
+        freqs, magnitude = combine_frequency_bins(freqs, magnitude, bins)
+        if normalize:
+            freqs = freqs / (sample_rate / 2)
         datasets.append((name, sample_rate, freqs, magnitude))
 
-    fig = _build_spectrum_figure(datasets)
-    st.caption("Click two points on the spectrum to inspect their frequencies.")
+    fig = _build_spectrum_figure(
+        datasets,
+        overlay=overlay,
+        normalize_frequencies=normalize,
+    )
+    if normalize:
+        st.caption("Frequencies are normalized to each file's Nyquist frequency.")
+    if bins > 1:
+        st.caption(f"Averaging every {bins} adjacent FFT bins per plotted bar.")
+    st.caption("Click two bars on the spectrum to inspect their frequencies.")
+
+    if len(datasets) == 1:
+        name, sample_rate, *_ = datasets[0]
+        chart_alt = f"FFT magnitude spectrum of {name} up to {sample_rate / 2:.0f} Hz"
+    elif overlay and normalize:
+        chart_alt = (
+            f"Superimposed FFT magnitude spectra of {' and '.join(names)} "
+            "against normalized frequency up to Nyquist"
+        )
+    elif overlay:
+        max_freq = max(sample_rate / 2 for _, sample_rate, *_ in datasets)
+        chart_alt = (
+            f"Superimposed FFT magnitude spectra of {' and '.join(names)} "
+            f"up to {max_freq:.0f} Hz"
+        )
+    else:
+        max_freq = max(sample_rate / 2 for _, sample_rate, *_ in datasets)
+        chart_alt = (
+            f"Stacked FFT magnitude spectra for {len(datasets)} recordings "
+            f"up to {max_freq:.0f} Hz"
+        )
+
     chart_key = f"fft_chart_{st.session_state.chart_version}"
     event = st.plotly_chart(
         fig,
@@ -279,9 +446,10 @@ def main() -> None:
         selection_mode="points",
         config=_PLOT_CONFIG,
         width="stretch",
+        alt=chart_alt,
     )
     clicks = _update_clicks(list(event.selection.points))
-    _show_selection(clicks, datasets)
+    _show_selection(clicks, datasets, normalized=normalize)
 
 
 if __name__ == "__main__":
