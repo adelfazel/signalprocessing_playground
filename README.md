@@ -1,0 +1,97 @@
+# Fourier Made Easy
+
+A small Python playground for recording audio, exploring it in the time and
+frequency domains, and finding peaks interactively.
+
+## Requirements
+
+- [uv](https://docs.astral.sh/uv/)
+- Python 3.14 (managed by `uv`)
+
+## Setup
+
+```bash
+uv sync
+```
+
+This installs the project dependencies into `.venv` and also installs the
+`dev` dependency group (formatting, type checking, and pre-commit hooks).
+
+To install the pre-commit hook (runs formatting, linting, and type checks on
+every commit):
+
+```bash
+uv run pre-commit install
+```
+
+## Quick start
+
+Record a short clip and then explore it:
+
+```bash
+uv run scripts/record.py
+uv run scripts/plotfft.py
+```
+
+The plotting scripts either accept a WAV filename from `recordings/` or prompt
+you to choose one from a numbered list (choose `all` to plot every recording in
+one figure).
+
+Example with a specific file (replace with a filename from `recordings/`):
+
+```bash
+uv run scripts/plottimedomain.py my_recording.wav
+```
+
+Recordings are saved to `recordings/` as timestamped `.wav` files. The
+`recordings/` folder and `*.wav` files are git-ignored.
+
+## What each script does
+
+| Script | Purpose |
+| --- | --- |
+| `scripts/record.py` | Prompts for a duration in seconds, records mono audio from the microphone at 44.1 kHz, and saves it as a timestamped WAV file in `recordings/`. |
+| `scripts/plottimedomain.py` | Plots the time-domain waveform of one or all recordings and finds the largest-amplitude peaks inside a selected time range. |
+| `scripts/plotfft.py` | Plots the single-sided FFT amplitude spectrum of one or all recordings, prints the strongest spectral peaks, and finds peaks inside a selected frequency range. |
+| `scripts/plotspectrogram.py` | Plots a spectrogram (magnitude in dB over time and frequency) of one or all recordings and finds 2-D spectrogram peaks inside a selected time range. |
+| `scripts/interactive.py` | Shared matplotlib helper that implements two-click x-axis range selection and peak-marker support. |
+
+## Interactive plots
+
+All plotting scripts use matplotlib's interactive window (zoom and pan from the
+toolbar still work) and add two-click range selection:
+
+1. **Click once** on the plot to place a start marker on the x-axis. The point
+   is highlighted with a marker, a vertical dashed line, and a value label.
+2. **Click a second time** to finish selecting the range. The interval is
+   shaded across all stacked subplots, and peaks within that range are marked
+   on the plot and printed to the terminal.
+3. Click again to clear the previous selection and start a new one.
+
+For stacked "all recordings" plots, the selected range is applied to every
+subplot.
+
+## Make targets
+
+```bash
+make install            # uv sync
+make record             # record audio
+make show_time_domain   # plot waveform(s)
+make show_ft            # plot FFT spectrum/spectra
+make show_spectrogram   # plot spectrogram(s)
+make check              # run formatting, linting, and type checks
+```
+
+## Development
+
+Code quality tools are configured in `pyproject.toml`:
+
+- **ruff** — formatting and linting
+- **mypy** — static type checking (`scripts` is checked, with scipy stubs)
+- **pre-commit** — runs the checks automatically on commit
+
+Run all checks manually:
+
+```bash
+make check
+```
